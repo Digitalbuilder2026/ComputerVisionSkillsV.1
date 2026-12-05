@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<!--
+  OpenCV.js 5.x starter: image upload + webcam, with edge / contour / gray modes.
+  Serve over http (python -m http.server 8000) and open http://localhost:8000/starter.html
+  Put opencv.js next to this file (download from https://docs.opencv.org/5.x/opencv.js)
+  or change OPENCV_URL below.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCV.js starter</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5rem; }
+  .row { display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-start; }
+  canvas, video, img { max-width: 480px; border: 1px solid #ccc; }
+  #status { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>OpenCV.js starter</h1>
+<p id="status">Loading OpenCV.js…</p>
+<div>
+  <input type="file" id="fileInput" accept="image/*" disabled>
+  <button id="camBtn" disabled>Start webcam</button>
+  <select id="mode">
+    <option value="edges">Canny edges</option>
+    <option value="contours">Count objects (contours)</option>
+    <option value="gray">Grayscale</option>
+  </select>
+  <span id="info"></span>
+</div>
+<div class="row">
+  <img id="imageSrc" alt="">
+  <video id="videoInput" width="640" height="480" playsinline muted hidden></video>
+  <canvas id="canvasOutput"></canvas>
+</div>
+
+<script>
+const OPENCV_URL = "opencv.js";
+
+async function getCV() {
+  if (typeof cv === "undefined") throw new Error("opencv.js not loaded");
+  if (cv instanceof Promise) { cv = await cv; }
+  else if (!cv.Mat) { await new Promise(r => { cv.onRuntimeInitialized = r; }); }
+  return cv;
+}
+
+// Process an RGBA Mat into `out` (caller owns both). Returns a short info string.
+function processFrame(src, out, mode) {
+  const gray = new cv.Mat();
+  try {
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+    if (mode === "gray") { gray.copyTo(out); return ""; }
+    cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+    if (mode === "edges") { cv.Canny(gray, out, 50, 150); return ""; }
+    // contours
+    const bin = new cv.Mat(), contours = new cv.MatVector(), hierarchy = new cv.Mat();
+    try {
+      cv.threshold(gray, bin, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
+      cv.findContours(bin, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+      src.copyTo(out);
+      let n = 0;
+      for (let i = 0; i < contours.size(); i++) {
+        const c = contours.get(i);
+        if (cv.contourArea(c) > 150) {
+          const r = cv.boundingRect(c); n++;
+          cv.rectangle(out, new cv.Point(r.x, r.y), new cv.Point(r.x + r.width, r.y + r.height), [0, 255, 0, 255], 2);
+        }
+        c.delete();
+      }
+      return `objects: ${n}`;
+    } finally { bin.delete(); contours.delete(); hierarchy.delete(); }
+  } finally { gray.delete(); }
+}
+
+function main() {
+  const imgEl = document.getElementById("imageSrc");
+  const fileInput = document.getElementById("fileInput");
+  const camBtn = document.getElementById("camBtn");
+  const modeSel = document.getElementById("mode");
+  const info = document.getElementById("info");
+  const video = document.getElementById("videoInput");
+  fileInput.disabled = false; camBtn.disabled = false;
+
+  function runOnImage() {
+    if (!imgEl.src) return;
+    const src = cv.imread(imgEl), out = new cv.Mat();
+    try { info.textContent = processFrame(src, out, modeSel.value); cv.imshow("canvasOutput", out); }
+    finally { src.delete(); out.delete(); }
+  }
+  fileInput.addEventListener("change", e => { imgEl.src = URL.createObjectURL(e.target.files[0]); });
+  imgEl.addEventListener("load", runOnImage);
+  modeSel.addEventListener("change", runOnImage);
+
+  let stream = null, running = false;
+  camBtn.addEventListener("click", async () => {
+    if (running) { running = false; return; }
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+    video.srcObject = stream; video.hidden = false; await video.play();
+    const cap = new cv.VideoCapture(video);
+    const src = new cv.Mat(video.height, video.width, cv.CV_8UC4), out = new cv.Mat();
+    running = true; camBtn.textContent = "Stop webcam";
+    const loop = () => {
+      if (!running) {
+        src.delete(); out.delete();
+        stream.getTracks().forEach(t => t.stop()); video.hidden = true;
+        camBtn.textContent = "Start webcam"; return;
+      }
+      cap.read(src);
+      info.textContent = processFrame(src, out, modeSel.value);
+      cv.imshow("canvasOutput", out);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
+}
+
+(function load() {
+  const s = document.createElement("script");
+  s.async = true; s.src = OPENCV_URL;
+  s.onload = async () => {
+    try { await getCV(); document.getElementById("status").textContent = "OpenCV.js ready"; main(); }
+    catch (e) { document.getElementById("status").textContent = "Failed: " + e.message; }
+  };
+  s.onerror = () => { document.getElementById("status").textContent = "Could not load " + OPENCV_URL; };
+  document.body.appendChild(s);
+})();
+</script>
+</body>
+</html>

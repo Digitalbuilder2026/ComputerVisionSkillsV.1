@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<!--
+  TensorFlow.js starter: COCO-SSD object detection on an uploaded image or the webcam,
+  with boxes drawn on a canvas and a per-class count ("find every person/car").
+  Serve over http (python -m http.server 8000) and open http://localhost:8000/starter.html
+  (webcam needs http://localhost or https). Versions are pinned; update them together.
+  Self-hosting the model: download model.json + *.bin shards and set MODEL_URL below.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TensorFlow.js object detection</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5rem; }
+  #stage { position: relative; display: inline-block; }
+  #stage img, #stage video { display: block; max-width: 720px; }
+  #overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
+  #status { font-weight: 600; }
+  pre { background: #f4f4f4; padding: .5rem; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+</head>
+<body>
+<h1>Object detection (COCO-SSD, 80 classes)</h1>
+<p id="status">Loading model…</p>
+<div>
+  <input type="file" id="fileInput" accept="image/*" disabled>
+  <button id="camBtn" disabled>Start webcam</button>
+  <label>min score <input id="minScore" type="number" min="0" max="1" step="0.05" value="0.5"></label>
+  <label>only class <input id="onlyClass" placeholder="e.g. person" size="10"></label>
+</div>
+<div id="stage">
+  <img id="img" alt="" crossorigin="anonymous">
+  <video id="video" playsinline muted hidden></video>
+  <canvas id="overlay"></canvas>
+</div>
+<pre id="counts"></pre>
+
+<script>
+const MODEL_URL = undefined;          // e.g. "models/ssdlite_mobilenet_v2/model.json" when self-hosting
+const BASE = "lite_mobilenet_v2";     // or "mobilenet_v2" (more accurate, slower)
+
+const $ = id => document.getElementById(id);
+let model, running = false;
+
+function draw(preds, el) {
+  const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
+  const shownW = el.clientWidth, scale = shownW / w;           // canvas matches displayed size
+  const c = $("overlay"); c.width = shownW; c.height = h * scale;
+  const ctx = c.getContext("2d");
+  ctx.lineWidth = 2; ctx.font = "14px system-ui"; ctx.textBaseline = "top";
+  const only = $("onlyClass").value.trim().toLowerCase();
+  const counts = {};
+  for (const p of preds) {
+    if (only && p.class !== only) continue;
+    counts[p.class] = (counts[p.class] || 0) + 1;
+    const [x, y, bw, bh] = p.bbox.map(v => v * scale);          // bbox = [x, y, width, height] in source pixels
+    ctx.strokeStyle = "#00e676"; ctx.strokeRect(x, y, bw, bh);
+    const label = `${p.class} ${(p.score * 100).toFixed(0)}%`;
+    const tw = ctx.measureText(label).width + 6;
+    ctx.fillStyle = "#00e676"; ctx.fillRect(x, Math.max(0, y - 18), tw, 18);
+    ctx.fillStyle = "#000"; ctx.fillText(label, x + 3, Math.max(0, y - 18) + 2);
+  }
+  $("counts").textContent = JSON.stringify(counts, null, 1) +
+    `\nbackend: ${tf.getBackend()}  tensors: ${tf.memory().numTensors}`;
+  return counts;
+}
+
+async function detectImage() {
+  const img = $("img");
+  if (!img.src || !img.complete) return;
+  const preds = await model.detect(img, 50, Number($("minScore").value));   // (input, maxNumBoxes, minScore)
+  window.lastCounts = draw(preds, img);
+}
+
+async function startCam() {
+  const video = $("video");
+  if (running) { running = false; return; }
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+  video.srcObject = stream; video.hidden = false; $("img").hidden = true;
+  await video.play();
+  running = true; $("camBtn").textContent = "Stop webcam";
+  const step = async () => {
+    if (!running) {
+      stream.getTracks().forEach(t => t.stop()); video.hidden = true; $("img").hidden = false;
+      $("camBtn").textContent = "Start webcam"; return;
+    }
+    const preds = await model.detect(video, 20, Number($("minScore").value));  // await before next frame
+    draw(preds, video);
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+(async () => {
+  try {
+    await tf.ready();                                      // picks webgl when available, else cpu
+    model = await cocoSsd.load({ base: BASE, modelUrl: MODEL_URL });
+    // warm-up so the first real detection is fast (shader compile + weight upload)
+    const warm = tf.zeros([300, 300, 3], "int32"); await model.detect(warm); warm.dispose();
+    $("status").textContent = `Model ready (backend: ${tf.getBackend()})`;
+    $("fileInput").disabled = false; $("camBtn").disabled = false;
+    window.modelReady = true;
+  } catch (e) {
+    $("status").textContent = "Failed to load: " + e.message;
+    console.error(e);
+  }
+  $("fileInput").addEventListener("change", e => { $("img").src = URL.createObjectURL(e.target.files[0]); });
+  $("img").addEventListener("load", detectImage);
+  $("minScore").addEventListener("change", detectImage);
+  $("onlyClass").addEventListener("change", detectImage);
+  $("camBtn").addEventListener("click", startCam);
+})();
+</script>
+</body>
+</html>

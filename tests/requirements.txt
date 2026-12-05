@@ -1,0 +1,10 @@
+# Python test dependencies (Python 3.11+). The ultralytics tests are skipped if it isn't installed.
+pytest
+opencv-python-headless>=5.1
+scikit-image>=0.26
+PyWavelets
+pillow>=13
+numpy
+scipy
+# optional:
+# ultralytics onnx onnxruntime onnxslim lap
